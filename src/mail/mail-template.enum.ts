@@ -7,4 +7,5 @@ export enum MailTemplate {
   GASTO_CREADO = 'gasto_creado',
   COTIZACION_APROBADA = 'cotizacion_aprobada',
   COTIZACION_CREADA = 'cotizacion_creada',
+  PAGO_EXITOSO = 'pago_exitoso',
 }

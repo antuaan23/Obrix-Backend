@@ -58,6 +58,9 @@ export class PagoWebpay {
   @Column({ type: 'int', nullable: true, name: 'numero_cuotas' })
   numeroCuotas?: number;
 
+  @Column({ type: 'varchar', length: 500, nullable: true, name: 'return_url_front' })
+  returnUrlFront?: string;
+
   @ManyToOne(() => Usuario, { onDelete: 'SET NULL', nullable: true, eager: true })
   @JoinColumn({ name: 'usuario_id' })
   usuario!: Usuario;

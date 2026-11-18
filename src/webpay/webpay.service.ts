@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { ConfigService } from '@nestjs/config';
@@ -9,11 +9,15 @@ import { PagoWebpay, EstadoPagoWebpay } from './entities/pago-webpay.entity';
 import { Plan } from 'src/plan/entities/plan.entity';
 import { Usuario } from 'src/usuario/entities/usuario.entity';
 import { SuscripcionService } from 'src/suscripcion/suscripcion.service';
+import { MailService } from 'src/mail/mail.service';
+import { MailTemplate } from 'src/mail/mail-template.enum';
 import { Result } from 'src/common/interfaces/result';
 import { FiltroPagosDto } from './dto/filtro-pagos.dto';
 
 @Injectable()
 export class WebpayService {
+  private readonly logger = new Logger(WebpayService.name);
+
   constructor(
     @Inject(WEBPAY_PLUS_TRANSACTION)
     private readonly transaccion: InstanceType<typeof WebpayPlus.Transaction>,
@@ -28,6 +32,7 @@ export class WebpayService {
     private readonly usuarioRepository: Repository<Usuario>,
 
     private readonly suscripcionService: SuscripcionService,
+    private readonly mailService: MailService,
     private readonly configService: ConfigService,
   ) {}
 
@@ -37,6 +42,7 @@ export class WebpayService {
   async iniciarPago(
     usuarioId: number,
     planId: number,
+    returnUrlFront?: string,
   ): Promise<
     Result<{
       token: string;
@@ -73,11 +79,12 @@ export class WebpayService {
     }
 
     // 4. URL de retorno donde Transbank devuelve al usuario con el token_ws
+    // Se incluye el prefijo global /api configurado en main.ts
     const baseUrl =
       this.configService.get<string>('BACKEND_URL') ||
       this.configService.get<string>('APP_URL') ||
       'http://localhost:3000';
-    const returnUrl = `${baseUrl.replace(/\/$/, '')}/webpay/retorno`;
+    const returnUrl = `${baseUrl.replace(/\/$/, '')}/api/webpay/retorno`;
 
     // 5. Registrar el intento de pago en la base de datos
     const nuevoPago = this.pagoRepository.create({
@@ -85,6 +92,7 @@ export class WebpayService {
       sessionId,
       monto: amount,
       estado: EstadoPagoWebpay.INICIADA,
+      returnUrlFront,
       usuario,
       plan,
     });
@@ -92,6 +100,7 @@ export class WebpayService {
 
     // 6. Invocar al SDK de Transbank
     try {
+      this.logger.log(`Creando transacción Webpay Plus: buyOrder=${buyOrder}, amount=${amount}, returnUrl=${returnUrl}`);
       const respuestaWebpay = await this.transaccion.create(
         buyOrder,
         sessionId,
@@ -116,6 +125,7 @@ export class WebpayService {
     } catch (error: any) {
       pagoGuardado.estado = EstadoPagoWebpay.RECHAZADA;
       await this.pagoRepository.save(pagoGuardado);
+      this.logger.error(`Error al comunicar con Transbank: ${error.message || error}`);
       return Result.fallo(`Error al comunicar con Transbank: ${error.message || error}`);
     }
   }
@@ -131,6 +141,11 @@ export class WebpayService {
       monto: number;
       planNombre?: string;
       autorizacion?: string;
+      ultimosDigitosTarjeta?: string;
+      tipoPago?: string;
+      numeroCuotas?: number;
+      returnUrlFront?: string;
+      fecha?: Date;
     }>
   > {
     const pago = await this.pagoRepository.findOne({
@@ -151,12 +166,18 @@ export class WebpayService {
           monto: pago.monto,
           planNombre: pago.plan?.nombre,
           autorizacion: pago.codigoAutorizacion,
+          ultimosDigitosTarjeta: pago.ultimosDigitosTarjeta,
+          tipoPago: pago.tipoPago,
+          numeroCuotas: pago.numeroCuotas,
+          returnUrlFront: pago.returnUrlFront,
+          fecha: pago.actualizadoEl,
         },
         'Esta transacción ya fue confirmada previamente.',
       );
     }
 
     try {
+      this.logger.log(`Confirmando token de Webpay: ${token}`);
       const commitRes: any = await this.transaccion.commit(token);
 
       const esAprobada =
@@ -183,7 +204,31 @@ export class WebpayService {
             await this.suscripcionService.crear(pago.usuario.id, pago.plan.id);
           }
         } catch (subError) {
-          console.error('Error al actualizar suscripción tras pago aprobado:', subError);
+          this.logger.error('Error al actualizar suscripción tras pago aprobado:', subError);
+        }
+
+        // ==========================================
+        // ENVIAR COMPROBANTE DE PAGO POR EMAIL
+        // ==========================================
+        try {
+          if (pago.usuario?.email) {
+            await this.mailService.enviarCorreo({
+              to: pago.usuario.email,
+              subject: `Comprobante de Pago Webpay - Plan ${pago.plan?.nombre || ''}`,
+              plantilla: MailTemplate.PAGO_EXITOSO,
+              contexto: {
+                nombreUsuario: `${pago.usuario.nombre} ${pago.usuario.ap_paterno || ''}`.trim(),
+                nombrePlan: pago.plan?.nombre || '',
+                monto: pago.monto,
+                buyOrder: pago.buyOrder,
+                codigoAutorizacion: pago.codigoAutorizacion,
+                tarjeta: pago.ultimosDigitosTarjeta,
+                fecha: new Date().toLocaleString('es-CL'),
+              },
+            });
+          }
+        } catch (mailErr) {
+          this.logger.warn(`No se pudo enviar el correo de confirmación de pago: ${mailErr}`);
         }
 
         return Result.ok(
@@ -193,6 +238,11 @@ export class WebpayService {
             monto: pago.monto,
             planNombre: pago.plan?.nombre,
             autorizacion: pago.codigoAutorizacion,
+            ultimosDigitosTarjeta: pago.ultimosDigitosTarjeta,
+            tipoPago: pago.tipoPago,
+            numeroCuotas: pago.numeroCuotas,
+            returnUrlFront: pago.returnUrlFront,
+            fecha: pago.actualizadoEl,
           },
           'Pago aprobado y suscripción actualizada con éxito.',
         );
@@ -207,24 +257,39 @@ export class WebpayService {
     } catch (error: any) {
       pago.estado = EstadoPagoWebpay.RECHAZADA;
       await this.pagoRepository.save(pago);
-      return Result.fallo(`Error confirmando la transacción con Transbank: ${error.message || error}`);
+      this.logger.error(`Error confirmando la transacción con Transbank: ${error.message || error}`);
+      return Result.fallo(
+        `Error confirmando la transacción con Transbank: ${error.message || error}`,
+      );
     }
+  }
+
+  /**
+   * Obtiene un registro de pago a partir de su token_ws.
+   */
+  async obtenerPagoPorToken(token: string): Promise<PagoWebpay | null> {
+    return this.pagoRepository.findOne({
+      where: { tokenWs: token },
+      relations: { usuario: true, plan: true },
+    });
   }
 
   /**
    * Maneja el caso en que el usuario cancela en el formulario de Transbank (TBK_TOKEN).
    */
-  async anularPago(tbkToken: string): Promise<Result<boolean>> {
+  async anularPago(tbkToken: string): Promise<Result<PagoWebpay | null>> {
     const pago = await this.pagoRepository.findOne({
       where: { tokenWs: tbkToken },
+      relations: { usuario: true, plan: true },
     });
 
     if (pago) {
       pago.estado = EstadoPagoWebpay.ANULADA;
       await this.pagoRepository.save(pago);
+      return Result.ok(pago, 'La transacción fue cancelada por el usuario.');
     }
 
-    return Result.ok(true, 'La transacción fue cancelada por el usuario.');
+    return Result.ok(null, 'Transacción cancelada.');
   }
 
   /**

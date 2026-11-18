@@ -43,7 +43,11 @@ export class WebpayController {
     @GetUser('userId') usuarioId: number,
     @Body() dto: IniciarPagoDto,
   ) {
-    const res = await this.webpayService.iniciarPago(usuarioId, dto.planId);
+    const res = await this.webpayService.iniciarPago(
+      usuarioId,
+      dto.planId,
+      dto.returnUrlFront,
+    );
 
     if (!res.exitoso) {
       throw new BadRequestException({
@@ -74,17 +78,22 @@ export class WebpayController {
   ) {
     const token = tokenWs || bodyTokenWs;
     const anuladoToken = tbkToken || bodyTbkToken;
-    const frontendUrl =
+    const defaultFrontend =
       this.configService.get<string>('FRONTEND_URL') ||
-      'http://localhost:5173';
+      'http://localhost:4200';
 
     // 1. Caso: El usuario canceló la compra en el portal de Transbank
     if (anuladoToken && !token) {
-      await this.webpayService.anularPago(anuladoToken);
+      const anularRes = await this.webpayService.anularPago(anuladoToken);
+      const pago = anularRes.resultado;
+      const baseDestino =
+        pago?.returnUrlFront ||
+        `${defaultFrontend.replace(/\/$/, '')}/pago/resultado`;
+      const sep = baseDestino.includes('?') ? '&' : '?';
 
       if (res) {
         return res.redirect(
-          `${frontendUrl.replace(/\/$/, '')}/planes?estado=anulado`,
+          `${baseDestino}${sep}estado=anulado&orden=${encodeURIComponent(pago?.buyOrder || '')}`,
         );
       }
       return {
@@ -95,9 +104,12 @@ export class WebpayController {
 
     // 2. Caso: No llegó ningún token
     if (!token) {
+      const baseDestino = `${defaultFrontend.replace(/\/$/, '')}/pago/resultado`;
+      const sep = baseDestino.includes('?') ? '&' : '?';
+
       if (res) {
         return res.redirect(
-          `${frontendUrl.replace(/\/$/, '')}/planes?estado=error&mensaje=token_faltante`,
+          `${baseDestino}${sep}estado=error&mensaje=${encodeURIComponent('Token de Webpay no recibido')}`,
         );
       }
       throw new BadRequestException({
@@ -111,24 +123,47 @@ export class WebpayController {
 
     if (res) {
       if (confirmacion.exitoso) {
-        const orden = confirmacion.resultado?.buyOrder || '';
-        const plan = encodeURIComponent(confirmacion.resultado?.planNombre || '');
-        return res.redirect(
-          `${frontendUrl.replace(/\/$/, '')}/planes?estado=exitoso&orden=${orden}&plan=${plan}`,
-        );
+        const data = confirmacion.resultado;
+        const baseDestino =
+          data?.returnUrlFront ||
+          `${defaultFrontend.replace(/\/$/, '')}/pago/resultado`;
+        const sep = baseDestino.includes('?') ? '&' : '?';
+
+        const queryParams = new URLSearchParams({
+          estado: 'exitoso',
+          orden: data?.buyOrder || '',
+          plan: data?.planNombre || '',
+          monto: String(data?.monto || 0),
+          autorizacion: data?.autorizacion || '',
+          tarjeta: data?.ultimosDigitosTarjeta || '',
+          tipoPago: data?.tipoPago || '',
+          cuotas: String(data?.numeroCuotas || 0),
+          fecha: (data?.fecha || new Date()).toISOString(),
+        }).toString();
+
+        return res.redirect(`${baseDestino}${sep}${queryParams}`);
       } else {
-        return res.redirect(
-          `${frontendUrl.replace(/\/$/, '')}/planes?estado=rechazado&mensaje=${encodeURIComponent(
-            confirmacion.descripcion,
-          )}`,
-        );
+        const pagoFallido = await this.webpayService.obtenerPagoPorToken(token);
+        const baseDestino =
+          pagoFallido?.returnUrlFront ||
+          `${defaultFrontend.replace(/\/$/, '')}/pago/resultado`;
+        const sep = baseDestino.includes('?') ? '&' : '?';
+
+        const queryParams = new URLSearchParams({
+          estado: 'rechazado',
+          orden: pagoFallido?.buyOrder || '',
+          monto: String(pagoFallido?.monto || 0),
+          mensaje: confirmacion.descripcion || 'Pago rechazado por Transbank.',
+        }).toString();
+
+        return res.redirect(`${baseDestino}${sep}${queryParams}`);
       }
     }
 
     return {
       exitoso: confirmacion.exitoso,
       descripcion: confirmacion.descripcion,
-      respuesta: confirmacion.resultado,
+      respuesta: confirmacion.exitoso ? confirmacion.resultado : null,
     };
   }
 

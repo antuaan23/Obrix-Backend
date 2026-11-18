@@ -68,4 +68,13 @@ export type TemplateContextMap = {
     nombre: string;
     codigo: string;
   };
+  [MailTemplate.PAGO_EXITOSO]: {
+    nombreUsuario: string;
+    nombrePlan: string;
+    monto: number;
+    buyOrder: string;
+    codigoAutorizacion?: string;
+    tarjeta?: string;
+    fecha?: string;
+  };
 };

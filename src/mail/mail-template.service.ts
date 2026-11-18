@@ -29,6 +29,10 @@ export class MailTemplateService {
     plantilla: MailTemplate.RESESTABLECER_PASS,
     contexto: TemplateContextMap[MailTemplate.RESESTABLECER_PASS],
   ): string;
+  render(
+    plantilla: MailTemplate.PAGO_EXITOSO,
+    contexto: TemplateContextMap[MailTemplate.PAGO_EXITOSO],
+  ): string;
   render(plantilla: MailTemplate, contexto: any): string;
 
   // 2. IMPLEMENTACIÓN REAL
@@ -225,6 +229,53 @@ export class MailTemplateService {
           badgeColor: '#FF3B30',
           tituloPrincipal: 'Nuevo presupuesto establecido',
           descripcion: `Se ha fijado un presupuesto para el proyecto <strong style="color: #18181B;">${ctx.nombreProyecto}</strong> por un monto de <strong style="color: #FF3B30; font-size: 18px;">${ctx.monto}</strong>.`,
+        });
+      }
+
+      case MailTemplate.PAGO_EXITOSO: {
+        const ctx =
+          contexto as TemplateContextMap[MailTemplate.PAGO_EXITOSO];
+        const montoFormateado = this.formatearClp(ctx.monto);
+        return this.generarPlantillaBase({
+          tituloPagina: 'Comprobante de Pago Webpay - Obrix',
+          badgeTexto: '💳 PAGO EXITOSO WEBPAY',
+          badgeColor: '#10B981',
+          saludo: `Hola, <span style="font-weight: 700; color: #18181B;">${ctx.nombreUsuario}</span> 🚀`,
+          tituloPrincipal: '¡Tu suscripción ha sido activada!',
+          descripcion: `Confirmamos la recepción de tu pago para el <strong>Plan ${ctx.nombrePlan}</strong> mediante Transbank Webpay Plus.`,
+          contenidoHtml: `
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background-color: #FAFAFA; border-left: 4px solid #10B981; border-radius: 8px; border-top: 1px solid #E4E4E7; border-right: 1px solid #E4E4E7; border-bottom: 1px solid #E4E4E7; margin: 25px 0;">
+              <tr>
+                <td style="padding: 20px;">
+                  <div style="font-size: 11px; text-transform: uppercase; color: #71717A; font-weight: 700; letter-spacing: 1px;">ORDEN DE COMPRA</div>
+                  <div style="margin-top: 4px; font-size: 15px; font-weight: 700; color: #18181B; font-family: monospace;">${ctx.buyOrder}</div>
+
+                  <hr style="margin: 12px 0; border: none; border-top: 1px solid #E4E4E7;">
+
+                  <div style="font-size: 11px; text-transform: uppercase; color: #71717A; font-weight: 700; letter-spacing: 1px;">PLAN CONTRATADO</div>
+                  <div style="margin-top: 4px; font-size: 15px; font-weight: 600; color: #18181B;">Plan ${ctx.nombrePlan}</div>
+
+                  <hr style="margin: 12px 0; border: none; border-top: 1px solid #E4E4E7;">
+
+                  <div style="font-size: 11px; text-transform: uppercase; color: #71717A; font-weight: 700; letter-spacing: 1px;">MONTO PAGADO</div>
+                  <div style="margin-top: 4px; font-size: 20px; font-weight: 700; color: #10B981;">${montoFormateado}</div>
+
+                  ${ctx.codigoAutorizacion ? `
+                  <hr style="margin: 12px 0; border: none; border-top: 1px solid #E4E4E7;">
+                  <div style="font-size: 11px; text-transform: uppercase; color: #71717A; font-weight: 700; letter-spacing: 1px;">CÓDIGO DE AUTORIZACIÓN</div>
+                  <div style="margin-top: 4px; font-size: 14px; font-weight: 600; color: #18181B; font-family: monospace;">${ctx.codigoAutorizacion}</div>
+                  ` : ''}
+
+                  ${ctx.tarjeta ? `
+                  <hr style="margin: 12px 0; border: none; border-top: 1px solid #E4E4E7;">
+                  <div style="font-size: 11px; text-transform: uppercase; color: #71717A; font-weight: 700; letter-spacing: 1px;">TARJETA</div>
+                  <div style="margin-top: 4px; font-size: 14px; font-weight: 500; color: #52525B;">•••• •••• •••• ${ctx.tarjeta}</div>
+                  ` : ''}
+                </td>
+              </tr>
+            </table>
+          `,
+          avisoSeguridad: 'Este correo sirve como comprobante de pago electrónico de tu suscripción en Obrix.',
         });
       }
 

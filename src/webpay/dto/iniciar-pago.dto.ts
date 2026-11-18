@@ -11,7 +11,7 @@ export class IniciarPagoDto {
   planId!: number;
 
   @ApiPropertyOptional({
-    example: 'http://localhost:5173/planes/confirmacion',
+    example: 'http://localhost:4200/pago/resultado',
     description: 'URL de retorno del frontend a la que redirigir tras finalizar el pago (opcional)',
   })
   @IsOptional()
