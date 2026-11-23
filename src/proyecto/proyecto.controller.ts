@@ -323,4 +323,93 @@ export class ProyectoController {
       _resultado: res.resultado,
     };
   }
+
+  @Delete(':uuid/usuarios/:usuarioUuid')
+  @UseGuards(RolesGuard)
+  @Roles(RolEnum.ADMIN, RolEnum.LIDER)
+  @ApiOperation({
+    summary: 'Quitar un trabajador de un proyecto/obra por UUID en URL',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Usuario removido del proyecto correctamente.',
+    type: ProyectoResponseDto,
+  })
+  @ApiResponse({ status: 400, description: 'Error al remover el usuario.' })
+  @ApiResponse({
+    status: 404,
+    description: 'Proyecto o usuario no encontrado.',
+  })
+  async removerUsuarioParam(
+    @Param('uuid') uuidProyecto: string,
+    @Param('usuarioUuid') uuidUsuario: string,
+  ) {
+    const res = await this.proyectoService.removerUsuarioDeProyecto(
+      uuidProyecto,
+      uuidUsuario,
+    );
+    if (!res.exitoso) {
+      if (res.descripcion.includes('no encontrado')) {
+        throw new NotFoundException({
+          exitoso: false,
+          descripcion: res.descripcion,
+        });
+      }
+      throw new BadRequestException({
+        exitoso: false,
+        descripcion: res.descripcion,
+      });
+    }
+    return {
+      exitoso: res.exitoso,
+      descripcion: res.descripcion,
+      respuesta: res.resultado,
+      _resultado: res.resultado,
+    };
+  }
+
+  @Delete(':uuid/usuarios')
+  @UseGuards(RolesGuard)
+  @Roles(RolEnum.ADMIN, RolEnum.LIDER)
+  @ApiOperation({
+    summary:
+      'Quitar un trabajador de un proyecto/obra enviando el UUID en el body',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Usuario removido del proyecto correctamente.',
+    type: ProyectoResponseDto,
+  })
+  @ApiResponse({ status: 400, description: 'Error al remover el usuario.' })
+  @ApiResponse({
+    status: 404,
+    description: 'Proyecto o usuario no encontrado.',
+  })
+  async removerUsuarioBody(
+    @Param('uuid') uuidProyecto: string,
+    @Body() dto: AgregarUsuarioProyectoDto,
+  ) {
+    const res = await this.proyectoService.removerUsuarioDeProyecto(
+      uuidProyecto,
+      dto.uuidUsuario,
+    );
+    if (!res.exitoso) {
+      if (res.descripcion.includes('no encontrado')) {
+        throw new NotFoundException({
+          exitoso: false,
+          descripcion: res.descripcion,
+        });
+      }
+      throw new BadRequestException({
+        exitoso: false,
+        descripcion: res.descripcion,
+      });
+    }
+    return {
+      exitoso: res.exitoso,
+      descripcion: res.descripcion,
+      respuesta: res.resultado,
+      _resultado: res.resultado,
+    };
+  }
 }

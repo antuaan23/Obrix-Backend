@@ -209,16 +209,25 @@ export class UsuarioService {
   }
 
   /**
-   * Cambiar estado activo/inactivo (Borrado / Reactivación lógica)
+   * Cambiar estado activo/inactivo (Borrado / Reactivación lógica).
+   * Si se pasa liderId (Líder autenticado), valida que el usuario a modificar
+   * sea su trabajador. Si liderId es undefined (Admin), puede modificar a cualquiera.
    */
   async cambiarEstado(
     uuid: string,
     activo: boolean,
+    liderId?: number,
   ): Promise<Result<UsuarioDto>> {
     const usuario = await this.usuarioRepository.findOne({ where: { uuid } });
 
     if (!usuario) {
       return Result.fallo<UsuarioDto>('Usuario no encontrado.');
+    }
+
+    if (liderId !== undefined && usuario.liderId !== liderId) {
+      return Result.fallo<UsuarioDto>(
+        'No tienes permiso para modificar el estado de este usuario.',
+      );
     }
 
     usuario.activo = activo;

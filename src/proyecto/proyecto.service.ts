@@ -371,4 +371,56 @@ export class ProyectoService {
       'Usuario agregado al proyecto correctamente',
     );
   }
+
+  async removerUsuarioDeProyecto(
+    uuidProyecto: string,
+    uuidUsuario: string,
+  ): Promise<Result<ProyectoResponseDto>> {
+    const proyecto = await this.proyectoRepository.findOne({
+      where: { uuid: uuidProyecto },
+    });
+    if (!proyecto) {
+      return Result.fallo<ProyectoResponseDto>(
+        `Proyecto con UUID ${uuidProyecto} no encontrado.`,
+      );
+    }
+
+    const usuario = await this.usuarioRepository.findOne({
+      where: { uuid: uuidUsuario },
+    });
+    if (!usuario) {
+      return Result.fallo<ProyectoResponseDto>(
+        `Usuario con UUID ${uuidUsuario} no encontrado.`,
+      );
+    }
+
+    const existeRelacion = await this.proyectoRepository
+      .createQueryBuilder()
+      .relation(Proyecto, 'usuarios')
+      .of(proyecto.id)
+      .loadMany();
+
+    const yaEstaAsociado = existeRelacion.some((u) => u.id === usuario.id);
+    if (!yaEstaAsociado) {
+      return Result.fallo<ProyectoResponseDto>(
+        'El usuario no está asignado a este proyecto.',
+      );
+    }
+
+    await this.proyectoRepository
+      .createQueryBuilder()
+      .relation(Proyecto, 'usuarios')
+      .of(proyecto.id)
+      .remove(usuario.id);
+
+    const proyectoActualizado = await this.proyectoRepository.findOne({
+      where: { uuid: uuidProyecto },
+      relations: { usuarios: { rol: true }, cliente: true },
+    });
+
+    return Result.ok(
+      ProyectoResponseDto.fromEntity(proyectoActualizado!),
+      'Usuario removido del proyecto correctamente.',
+    );
+  }
 }

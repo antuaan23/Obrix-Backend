@@ -325,8 +325,11 @@ export class UsuarioController {
    */
   @Patch(':uuid/estado')
   @UseGuards(RolesGuard)
-  @Roles(RolEnum.ADMIN)
-  @ApiOperation({ summary: 'Activar o desactivar un usuario (Solo Admin)' })
+  @Roles(RolEnum.ADMIN, RolEnum.LIDER)
+  @ApiOperation({
+    summary:
+      'Activar o desactivar un usuario (Admin: cualquiera | Líder: solo sus trabajadores)',
+  })
   @ApiResponse({
     status: 200,
     description: 'Estado del usuario actualizado.',
@@ -335,13 +338,23 @@ export class UsuarioController {
   async cambiarEstado(
     @Param('uuid') uuid: string,
     @Body() body: { activo: boolean },
+    @GetUser('rolId') rolId: number,
+    @GetUser('userId') liderId: number,
   ) {
+    const liderIdParam = Number(rolId) === RolEnum.ADMIN ? undefined : liderId;
     const resultado = await this.usuarioService.cambiarEstado(
       uuid,
       body.activo,
+      liderIdParam,
     );
 
     if (!resultado.exitoso) {
+      if (resultado.descripcion.includes('permiso')) {
+        throw new BadRequestException({
+          exitoso: false,
+          descripcion: resultado.descripcion,
+        });
+      }
       throw new NotFoundException({
         exitoso: false,
         descripcion: resultado.descripcion,
@@ -357,12 +370,40 @@ export class UsuarioController {
 
   @Patch(':uuid/activar')
   @UseGuards(RolesGuard)
-  @Roles(RolEnum.ADMIN)
-  @ApiOperation({ summary: 'Activar un usuario (Solo Admin)' })
-  async activar(@Param('uuid') uuid: string) {
-    const resultado = await this.usuarioService.cambiarEstado(uuid, true);
+  @Roles(RolEnum.ADMIN, RolEnum.LIDER)
+  @ApiOperation({
+    summary:
+      'Activar un trabajador o usuario (Admin: cualquiera | Líder: solo sus trabajadores)',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Usuario activado exitosamente.',
+    type: UsuarioDto,
+  })
+  @ApiResponse({
+    status: 400,
+    description: 'No tienes permiso para modificar este usuario.',
+  })
+  @ApiResponse({ status: 404, description: 'Usuario no encontrado.' })
+  async activar(
+    @Param('uuid') uuid: string,
+    @GetUser('rolId') rolId: number,
+    @GetUser('userId') liderId: number,
+  ) {
+    const liderIdParam = Number(rolId) === RolEnum.ADMIN ? undefined : liderId;
+    const resultado = await this.usuarioService.cambiarEstado(
+      uuid,
+      true,
+      liderIdParam,
+    );
 
     if (!resultado.exitoso) {
+      if (resultado.descripcion.includes('permiso')) {
+        throw new BadRequestException({
+          exitoso: false,
+          descripcion: resultado.descripcion,
+        });
+      }
       throw new NotFoundException({
         exitoso: false,
         descripcion: resultado.descripcion,
@@ -378,12 +419,40 @@ export class UsuarioController {
 
   @Patch(':uuid/desactivar')
   @UseGuards(RolesGuard)
-  @Roles(RolEnum.ADMIN)
-  @ApiOperation({ summary: 'Desactivar un usuario (Solo Admin)' })
-  async desactivar(@Param('uuid') uuid: string) {
-    const resultado = await this.usuarioService.cambiarEstado(uuid, false);
+  @Roles(RolEnum.ADMIN, RolEnum.LIDER)
+  @ApiOperation({
+    summary:
+      'Desactivar un trabajador o usuario (Admin: cualquiera | Líder: solo sus trabajadores)',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Usuario desactivado exitosamente.',
+    type: UsuarioDto,
+  })
+  @ApiResponse({
+    status: 400,
+    description: 'No tienes permiso para modificar este usuario.',
+  })
+  @ApiResponse({ status: 404, description: 'Usuario no encontrado.' })
+  async desactivar(
+    @Param('uuid') uuid: string,
+    @GetUser('rolId') rolId: number,
+    @GetUser('userId') liderId: number,
+  ) {
+    const liderIdParam = Number(rolId) === RolEnum.ADMIN ? undefined : liderId;
+    const resultado = await this.usuarioService.cambiarEstado(
+      uuid,
+      false,
+      liderIdParam,
+    );
 
     if (!resultado.exitoso) {
+      if (resultado.descripcion.includes('permiso')) {
+        throw new BadRequestException({
+          exitoso: false,
+          descripcion: resultado.descripcion,
+        });
+      }
       throw new NotFoundException({
         exitoso: false,
         descripcion: resultado.descripcion,
