@@ -54,3 +54,10 @@ pids
 
 # Diagnostic reports (https://nodejs.org/api/report.html)
 report.[0-9]*.[0-9]*.[0-9]*.[0-9]*.json
+
+# Reportes internos de pruebas y seguridad
+REPORTE_PRUEBAS_Y_SEGURIDAD.md
+PLAN_DE_PRUEBAS.md
+/evidencias/
+
+/evidencias

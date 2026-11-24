@@ -2,6 +2,7 @@ import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { ValidationPipe } from '@nestjs/common';
+import helmet from 'helmet';
 
 import { ConfigService } from '@nestjs/config';
 
@@ -11,7 +12,16 @@ async function bootstrap() {
   const configService = app.get(ConfigService);
   const port = configService.get<number>('PORT') || 3000;
 
-  // 1. Configuración de CORS (necesario para que Angular se conecte)
+  // 1. Cabeceras HTTP seguras con Helmet (configurado para no bloquear CORS, Webpay ni Swagger)
+  app.use(
+    helmet({
+      crossOriginResourcePolicy: { policy: 'cross-origin' },
+      crossOriginEmbedderPolicy: false,
+      contentSecurityPolicy: false,
+    }),
+  );
+
+  // 2. Configuración de CORS (permite la conexión desde el frontend)
   app.enableCors();
 
   // 2. Prefijo global para las rutas (opcional pero muy común: /api/v1/...)
