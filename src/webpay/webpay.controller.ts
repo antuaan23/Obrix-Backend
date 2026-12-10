@@ -5,13 +5,14 @@ import {
   Get,
   Query,
   Param,
+  Req,
   UseGuards,
   BadRequestException,
   NotFoundException,
   Res,
 } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth } from '@nestjs/swagger';
-import type { Response } from 'express';
+import type { Request, Response } from 'express';
 import { ConfigService } from '@nestjs/config';
 
 import { WebpayService } from './webpay.service';
@@ -44,11 +45,31 @@ export class WebpayController {
   async iniciar(
     @GetUser('userId') usuarioId: number,
     @Body() dto: IniciarPagoDto,
+    @Req() req?: Request,
   ) {
+    const forwardedProto = req?.headers?.['x-forwarded-proto'];
+    const proto = Array.isArray(forwardedProto)
+      ? forwardedProto[0]
+      : forwardedProto?.split(',')[0]?.trim() || req?.protocol || 'https';
+    const forwardedHost = req?.headers?.['x-forwarded-host'];
+    const host = Array.isArray(forwardedHost)
+      ? forwardedHost[0]
+      : forwardedHost || req?.get?.('host');
+    const backendUrlFallback = host ? `${proto}://${host}` : undefined;
+
+    const originHeader = req?.headers?.origin;
+    const origin = Array.isArray(originHeader)
+      ? originHeader[0]
+      : originHeader;
+    const returnUrlFront =
+      dto.returnUrlFront ||
+      (origin ? `${origin.replace(/\/$/, '')}/pago/resultado` : undefined);
+
     const res = await this.webpayService.iniciarPago(
       usuarioId,
       dto.planId,
-      dto.returnUrlFront,
+      returnUrlFront,
+      backendUrlFallback,
     );
 
     if (!res.exitoso) {
@@ -83,9 +104,10 @@ export class WebpayController {
     const token = tokenWs || bodyTokenWs;
     const anuladoToken = tbkToken || bodyTbkToken;
     const ordenCompra = tbkOrdenCompra || bodyTbkOrdenCompra;
+    const flyAppName = this.configService.get<string>('FLY_APP_NAME');
     const defaultFrontend =
       this.configService.get<string>('FRONTEND_URL') ||
-      'http://localhost:4200';
+      (flyAppName ? 'https://obrix-frontend.fly.dev' : 'http://localhost:4200');
 
     // 1. Caso: El usuario canceló la compra (llega TBK_TOKEN, incluso si viene acompañado de token_ws)
     //          o hubo timeout/abandono en Transbank (llega TBK_ORDEN_COMPRA sin token_ws)

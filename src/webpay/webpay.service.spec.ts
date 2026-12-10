@@ -222,4 +222,38 @@ describe('WebpayService - Tests Unitarios', () => {
       expect(mockPago.estado).toBe(EstadoPagoWebpay.ANULADA);
     });
   });
+
+  describe('iniciarPago() - Detección de URL de retorno en Fly.io', () => {
+    it('debe usar https://<FLY_APP_NAME>.fly.dev/api/webpay/retorno si BACKEND_URL no está definido', async () => {
+      repoUsuario.findOne.mockResolvedValue({ id: 67 });
+      repoPlan.findOne.mockResolvedValue({
+        id: 1,
+        nombre: 'Independiente',
+        precio_base: 5750,
+        activo: true,
+      });
+      repoPago.find.mockResolvedValue([]);
+      repoPago.create.mockImplementation((p: Partial<PagoWebpay>) => p);
+      repoPago.save.mockImplementation((p: PagoWebpay) => Promise.resolve(p));
+      transaccionMock.create.mockResolvedValue({
+        token: 'tok-fly',
+        url: 'https://webpay3gint.transbank.cl/webpayserver/initTransaction',
+      });
+
+      configServiceMock.get.mockImplementation((key: string) => {
+        if (key === 'FLY_APP_NAME') return 'obrix-backend';
+        return undefined;
+      });
+
+      const res = await service.iniciarPago(67, 1);
+
+      expect(res.exitoso).toBe(true);
+      expect(transaccionMock.create).toHaveBeenCalledWith(
+        expect.stringMatching(/^OBX-67-/),
+        expect.stringMatching(/^SES-67-/),
+        5750,
+        'https://obrix-backend.fly.dev/api/webpay/retorno',
+      );
+    });
+  });
 });

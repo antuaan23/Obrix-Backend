@@ -43,6 +43,7 @@ export class WebpayService {
     usuarioId: number,
     planId: number,
     returnUrlFront?: string,
+    backendUrlFallback?: string,
   ): Promise<
     Result<{
       token: string;
@@ -80,9 +81,12 @@ export class WebpayService {
 
     // 4. URL de retorno donde Transbank devuelve al usuario con el token_ws
     // Se incluye el prefijo global /api configurado en main.ts
+    const flyAppName = this.configService.get<string>('FLY_APP_NAME');
     const baseUrl =
       this.configService.get<string>('BACKEND_URL') ||
       this.configService.get<string>('APP_URL') ||
+      (flyAppName ? `https://${flyAppName}.fly.dev` : undefined) ||
+      backendUrlFallback ||
       'http://localhost:3000';
     const returnUrl = `${baseUrl.replace(/\/$/, '')}/api/webpay/retorno`;
 
