@@ -4,6 +4,7 @@ import {
   Post,
   Get,
   Query,
+  Param,
   UseGuards,
   BadRequestException,
   NotFoundException,
@@ -16,6 +17,7 @@ import { ConfigService } from '@nestjs/config';
 import { WebpayService } from './webpay.service';
 import { IniciarPagoDto } from './dto/iniciar-pago.dto';
 import { FiltroPagosDto } from './dto/filtro-pagos.dto';
+import { AnularPendienteDto } from './dto/anular-pendiente.dto';
 import { JwtAuthGuard } from 'src/auth/guards/jwt-auth.guard';
 import { RolesGuard } from 'src/auth/guards/roles.guard';
 import { Roles } from 'src/auth/decorators/roles.decorator';
@@ -67,24 +69,31 @@ export class WebpayController {
   @Post('retorno')
   @ApiOperation({
     summary: 'URL de retorno de Webpay (Confirmación automática y activación de Plan)',
-    description: 'Transbank redirige a esta ruta con token_ws o TBK_TOKEN. Se ejecuta el commit y se activa la suscripción en PostgreSQL.',
+    description: 'Transbank redirige a esta ruta con token_ws, TBK_TOKEN o TBK_ORDEN_COMPRA. Se ejecuta el commit o la anulación y se redirige al frontend.',
   })
   async retorno(
     @Query('token_ws') tokenWs?: string,
     @Query('TBK_TOKEN') tbkToken?: string,
+    @Query('TBK_ORDEN_COMPRA') tbkOrdenCompra?: string,
     @Body('token_ws') bodyTokenWs?: string,
     @Body('TBK_TOKEN') bodyTbkToken?: string,
+    @Body('TBK_ORDEN_COMPRA') bodyTbkOrdenCompra?: string,
     @Res() res?: Response,
   ) {
     const token = tokenWs || bodyTokenWs;
     const anuladoToken = tbkToken || bodyTbkToken;
+    const ordenCompra = tbkOrdenCompra || bodyTbkOrdenCompra;
     const defaultFrontend =
       this.configService.get<string>('FRONTEND_URL') ||
       'http://localhost:4200';
 
-    // 1. Caso: El usuario canceló la compra en el portal de Transbank
-    if (anuladoToken && !token) {
-      const anularRes = await this.webpayService.anularPago(anuladoToken);
+    // 1. Caso: El usuario canceló la compra (llega TBK_TOKEN, incluso si viene acompañado de token_ws)
+    //          o hubo timeout/abandono en Transbank (llega TBK_ORDEN_COMPRA sin token_ws)
+    if (anuladoToken || (!token && ordenCompra)) {
+      const anularRes = await this.webpayService.anularPago(
+        anuladoToken,
+        ordenCompra,
+      );
       const pago = anularRes.resultado;
       const baseDestino =
         pago?.returnUrlFront ||
@@ -93,7 +102,8 @@ export class WebpayController {
 
       if (res) {
         return res.redirect(
-          `${baseDestino}${sep}estado=anulado&orden=${encodeURIComponent(pago?.buyOrder || '')}`,
+          303,
+          `${baseDestino}${sep}estado=anulado&orden=${encodeURIComponent(pago?.buyOrder || ordenCompra || '')}`,
         );
       }
       return {
@@ -102,13 +112,14 @@ export class WebpayController {
       };
     }
 
-    // 2. Caso: No llegó ningún token
+    // 2. Caso: No llegó ningún token ni orden de compra
     if (!token) {
       const baseDestino = `${defaultFrontend.replace(/\/$/, '')}/pago/resultado`;
       const sep = baseDestino.includes('?') ? '&' : '?';
 
       if (res) {
         return res.redirect(
+          303,
           `${baseDestino}${sep}estado=error&mensaje=${encodeURIComponent('Token de Webpay no recibido')}`,
         );
       }
@@ -141,7 +152,7 @@ export class WebpayController {
           fecha: (data?.fecha || new Date()).toISOString(),
         }).toString();
 
-        return res.redirect(`${baseDestino}${sep}${queryParams}`);
+        return res.redirect(303, `${baseDestino}${sep}${queryParams}`);
       } else {
         const pagoFallido = await this.webpayService.obtenerPagoPorToken(token);
         const baseDestino =
@@ -156,7 +167,7 @@ export class WebpayController {
           mensaje: confirmacion.descripcion || 'Pago rechazado por Transbank.',
         }).toString();
 
-        return res.redirect(`${baseDestino}${sep}${queryParams}`);
+        return res.redirect(303, `${baseDestino}${sep}${queryParams}`);
       }
     }
 
@@ -164,6 +175,66 @@ export class WebpayController {
       exitoso: confirmacion.exitoso,
       descripcion: confirmacion.descripcion,
       respuesta: confirmacion.exitoso ? confirmacion.resultado : null,
+    };
+  }
+
+  @Get('estado/:buyOrder')
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard)
+  @ApiOperation({
+    summary: 'Consultar y reconciliar el estado de un pago Webpay por buyOrder',
+    description:
+      'Útil cuando el usuario presiona retroceder desde Webpay y el frontend necesita saber si la transacción quedó pendiente, aprobada o anulada.',
+  })
+  async consultarEstado(
+    @Param('buyOrder') buyOrder: string,
+    @GetUser('userId') usuarioId: number,
+  ) {
+    const res = await this.webpayService.verificarEstadoPago(
+      buyOrder,
+      usuarioId,
+    );
+
+    if (!res.exitoso) {
+      throw new BadRequestException({
+        exitoso: false,
+        descripcion: res.descripcion,
+      });
+    }
+
+    return {
+      exitoso: res.exitoso,
+      descripcion: res.descripcion,
+      respuesta: res.resultado,
+    };
+  }
+
+  @Post('anular-pendiente')
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard)
+  @ApiOperation({
+    summary: 'Marcar como anulado un pago INICIADA abandonado al retroceder',
+  })
+  async anularPendiente(
+    @Body() dto: AnularPendienteDto,
+    @GetUser('userId') usuarioId: number,
+  ) {
+    const res = await this.webpayService.cancelarPagoPendiente(
+      dto.buyOrder,
+      usuarioId,
+    );
+
+    if (!res.exitoso) {
+      throw new BadRequestException({
+        exitoso: false,
+        descripcion: res.descripcion,
+      });
+    }
+
+    return {
+      exitoso: res.exitoso,
+      descripcion: res.descripcion,
+      respuesta: res.resultado,
     };
   }
 

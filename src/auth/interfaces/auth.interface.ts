@@ -1,5 +1,7 @@
 export interface AuthPayload {
   access_token: string;
+  suscripcionActiva?: boolean;
+  requierePago?: boolean;
 }
 
 export interface ResetPayload {

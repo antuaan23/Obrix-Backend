@@ -56,8 +56,12 @@ export class SuscripcionService {
     private readonly clienteRepository: Repository<Cliente>,
   ) {}
 
-  /** Crea una suscripción al registrar un usuario. Llamado desde AuthService. */
-  async crear(usuarioId: number, planId: number): Promise<Suscripcion> {
+  /** Crea una suscripción al registrar un usuario o al confirmar pago. */
+  async crear(
+    usuarioId: number,
+    planId: number,
+    activa: boolean = true,
+  ): Promise<Suscripcion> {
     const plan = await this.planRepository.findOne({
       where: { id: planId, activo: true },
     });
@@ -66,24 +70,62 @@ export class SuscripcionService {
         `El plan con ID ${planId} no existe o no está disponible.`,
       );
 
+    const existente = await this.suscripcionRepository.findOne({
+      where: { usuario: { id: usuarioId } },
+      relations: { plan: true },
+    });
+
+    if (existente) {
+      existente.plan = plan;
+      existente.activa = activa;
+      return this.suscripcionRepository.save(existente);
+    }
+
     const suscripcion = this.suscripcionRepository.create({
       usuario: { id: usuarioId } as Usuario,
       plan,
-      activa: true,
+      activa,
     });
 
     return this.suscripcionRepository.save(suscripcion);
   }
 
+  /**
+   * Crea la suscripción inicial al registrarse.
+   * Si el plan tiene costo (> 0), queda pendiente (activa = false) hasta confirmar pago en Webpay.
+   */
+  async crearParaRegistro(
+    usuarioId: number,
+    planId: number,
+  ): Promise<Suscripcion> {
+    const plan = await this.planRepository.findOne({
+      where: { id: planId, activo: true },
+    });
+    if (!plan) {
+      throw new NotFoundException(
+        `El plan con ID ${planId} no existe o no está disponible.`,
+      );
+    }
+
+    const activaInicial = Number(plan.precio_base) <= 0;
+    return this.crear(usuarioId, planId, activaInicial);
+  }
+
   /** Devuelve el resumen de uso y cobro estimado del mes del usuario autenticado. */
   async calcularResumen(usuarioId: number): Promise<Result<ResumenPlan>> {
     const suscripcion = await this.suscripcionRepository.findOne({
-      where: { usuario: { id: usuarioId }, activa: true },
+      where: { usuario: { id: usuarioId } },
       relations: { plan: true },
     });
 
     if (!suscripcion) {
-      return Result.fallo<ResumenPlan>('No tienes una suscripción activa.');
+      return Result.fallo<ResumenPlan>('No tienes una suscripción registrada.');
+    }
+
+    if (!suscripcion.activa) {
+      return Result.fallo<ResumenPlan>(
+        'Tu suscripción está pendiente de pago. Completa el pago en Webpay para activarla.',
+      );
     }
 
     const plan = suscripcion.plan;
@@ -159,22 +201,13 @@ export class SuscripcionService {
     return Result.ok(resumen, 'Resumen de plan calculado correctamente.');
   }
 
-  /** Cambia el plan activo del usuario. */
+  /**
+   * Activa o cambia el plan del usuario (usado tras confirmar pago Webpay o por Admin).
+   */
   async cambiarPlan(
     usuarioId: number,
     planId: number,
   ): Promise<Result<Suscripcion>> {
-    const suscripcion = await this.suscripcionRepository.findOne({
-      where: { usuario: { id: usuarioId }, activa: true },
-      relations: { plan: true },
-    });
-
-    if (!suscripcion) {
-      return Result.fallo<Suscripcion>(
-        'No se encontró una suscripción activa para este usuario.',
-      );
-    }
-
     const nuevoPlan = await this.planRepository.findOne({
       where: { id: planId, activo: true },
     });
@@ -184,11 +217,57 @@ export class SuscripcionService {
       );
     }
 
+    const suscripcion = await this.suscripcionRepository.findOne({
+      where: { usuario: { id: usuarioId } },
+      relations: { plan: true },
+    });
+
+    if (!suscripcion) {
+      const nueva = this.suscripcionRepository.create({
+        usuario: { id: usuarioId } as Usuario,
+        plan: nuevoPlan,
+        activa: true,
+      });
+      const guardada = await this.suscripcionRepository.save(nueva);
+      return Result.ok(
+        guardada,
+        `Plan "${nuevoPlan.nombre}" activado correctamente.`,
+      );
+    }
+
     suscripcion.plan = nuevoPlan;
+    suscripcion.activa = true;
     const actualizada = await this.suscripcionRepository.save(suscripcion);
     return Result.ok(
       actualizada,
       `Plan cambiado a "${nuevoPlan.nombre}" correctamente.`,
     );
+  }
+
+  /**
+   * Cambio de plan solicitado directamente desde la API por el usuario.
+   * Bloquea cambios a planes pagados sin pasar por Webpay (salvo Admin).
+   */
+  async solicitarCambioPlanDirecto(
+    usuarioId: number,
+    planId: number,
+    esAdmin: boolean,
+  ): Promise<Result<Suscripcion>> {
+    const nuevoPlan = await this.planRepository.findOne({
+      where: { id: planId, activo: true },
+    });
+    if (!nuevoPlan) {
+      return Result.fallo<Suscripcion>(
+        `El plan con ID ${planId} no existe o no está disponible.`,
+      );
+    }
+
+    if (!esAdmin && Number(nuevoPlan.precio_base) > 0) {
+      return Result.fallo<Suscripcion>(
+        'Los planes de pago requieren confirmación mediante Webpay (/api/webpay/iniciar).',
+      );
+    }
+
+    return this.cambiarPlan(usuarioId, planId);
   }
 }

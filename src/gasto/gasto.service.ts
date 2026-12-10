@@ -1,4 +1,4 @@
-import { Injectable, ForbiddenException } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 
@@ -6,6 +6,7 @@ import { Gasto } from './entities/gasto.entity';
 import { Proyecto } from '../proyecto/entities/proyecto.entity';
 import { Usuario } from '../usuario/entities/usuario.entity';
 import { CreateGastoDto } from './dto/create-gasto.dto';
+import { UpdateGastoDto } from './dto/update-gasto.dto';
 import { Result } from '../common/interfaces/result';
 import {
   StorageService,
@@ -118,6 +119,85 @@ export class GastoService {
     );
 
     return Result.ok<Gasto[]>(gastosFirmados, 'Gastos obtenidos con éxito.');
+  }
+
+  /**
+   * Edita un gasto existente.
+   * Solo puede editarlo el usuario que lo creó o un Admin.
+   */
+  async update(
+    uuid: string,
+    dto: UpdateGastoDto,
+    usuarioUuid: string,
+    rolId: number,
+    file?: ArchivoSubido,
+  ): Promise<Result<Gasto>> {
+    const gasto = await this.gastoRepository.findOne({
+      where: { uuid },
+      relations: { usuario: true, proyecto: true },
+    });
+
+    if (!gasto) {
+      return Result.fallo<Gasto>('Gasto no encontrado.');
+    }
+
+    const esAdmin = rolId === Number(RolEnum.ADMIN);
+    const esCreador = gasto.usuario?.uuid === usuarioUuid;
+
+    if (!esAdmin && !esCreador) {
+      return Result.fallo<Gasto>('No tienes permiso para editar este gasto.');
+    }
+
+    if (dto.proyectoId && dto.proyectoId !== gasto.proyecto?.uuid) {
+      const proyecto = await this.proyectoRepository.findOne({
+        where: { uuid: dto.proyectoId },
+      });
+
+      if (!proyecto) {
+        return Result.fallo<Gasto>('El proyecto especificado no existe.');
+      }
+
+      gasto.proyecto = proyecto;
+    }
+
+    if (file) {
+      const imagenAnterior = gasto.imagenUrl;
+      try {
+        gasto.imagenUrl = await this.storageService.subirBoleta(
+          file,
+          'boletas',
+        );
+      } catch {
+        return Result.fallo<Gasto>(
+          'No se pudo guardar el archivo del comprobante.',
+        );
+      }
+
+      if (imagenAnterior) {
+        try {
+          await this.storageService.eliminarArchivo(imagenAnterior);
+        } catch {
+          // No bloqueamos la actualización si falla la limpieza de la imagen previa
+        }
+      }
+    }
+
+    if (dto.nombre !== undefined) {
+      gasto.nombre = dto.nombre;
+    }
+    if (dto.descripcion !== undefined) {
+      gasto.descripcion = dto.descripcion;
+    }
+    if (dto.monto !== undefined) {
+      gasto.monto = dto.monto;
+    }
+
+    const gastoActualizado = await this.gastoRepository.save(gasto);
+
+    return Result.ok<Gasto>(
+      gastoActualizado,
+      'Gasto actualizado exitosamente.',
+    );
   }
 
   /**

@@ -73,9 +73,15 @@ export class UsuarioDto {
 
   @ApiPropertyOptional({
     type: PlanUsuarioDto,
-    description: 'Detalle del plan activo',
+    description: 'Detalle del plan asociado',
   })
   plan?: PlanUsuarioDto;
+
+  @ApiPropertyOptional({
+    example: true,
+    description: 'Indica si la suscripción del usuario está activa/pagada',
+  })
+  suscripcionActiva?: boolean;
 
   @ApiProperty({
     example: true,

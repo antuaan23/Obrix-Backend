@@ -159,4 +159,67 @@ describe('WebpayService - Tests Unitarios', () => {
       expect(transaccionMock.commit).not.toHaveBeenCalled();
     });
   });
+
+  describe('anularPago() y cancelarPagoPendiente()', () => {
+    it('debe anular por buyOrder cuando ocurre timeout en Transbank sin TBK_TOKEN', async () => {
+      const mockPago: Partial<PagoWebpay> = {
+        id: 10,
+        buyOrder: 'OBX-15-99999999',
+        estado: EstadoPagoWebpay.INICIADA,
+        returnUrlFront: 'http://localhost:5173/pago/resultado',
+      };
+
+      repoPago.findOne.mockResolvedValue(mockPago);
+      repoPago.save.mockImplementation((p: PagoWebpay) => Promise.resolve(p));
+
+      const res = await service.anularPago(undefined, 'OBX-15-99999999');
+
+      expect(res.exitoso).toBe(true);
+      expect(mockPago.estado).toBe(EstadoPagoWebpay.ANULADA);
+      expect(res.resultado?.returnUrlFront).toBe(
+        'http://localhost:5173/pago/resultado',
+      );
+    });
+
+    it('no debe degradar a ANULADA un pago que ya fue APROBADA', async () => {
+      const mockPago: Partial<PagoWebpay> = {
+        id: 11,
+        tokenWs: 'token-aprobado',
+        estado: EstadoPagoWebpay.APROBADA,
+      };
+
+      repoPago.findOne.mockResolvedValue(mockPago);
+
+      const res = await service.anularPago('token-aprobado');
+
+      expect(res.exitoso).toBe(true);
+      expect(mockPago.estado).toBe(EstadoPagoWebpay.APROBADA);
+      expect(repoPago.save).not.toHaveBeenCalled();
+    });
+
+    it('cancelarPagoPendiente debe marcar INICIADA como ANULADA solo para el dueño', async () => {
+      const mockPago: Partial<PagoWebpay> = {
+        id: 12,
+        buyOrder: 'OBX-20-11111111',
+        estado: EstadoPagoWebpay.INICIADA,
+        usuario: { id: 20 } as Usuario,
+      };
+
+      repoPago.findOne.mockResolvedValue(mockPago);
+      repoPago.save.mockImplementation((p: PagoWebpay) => Promise.resolve(p));
+
+      const falloAjeno = await service.cancelarPagoPendiente(
+        'OBX-20-11111111',
+        99,
+      );
+      expect(falloAjeno.exitoso).toBe(false);
+
+      const okDueno = await service.cancelarPagoPendiente(
+        'OBX-20-11111111',
+        20,
+      );
+      expect(okDueno.exitoso).toBe(true);
+      expect(mockPago.estado).toBe(EstadoPagoWebpay.ANULADA);
+    });
+  });
 });

@@ -145,4 +145,27 @@ describe('E2E: Batería de Seguridad (IDOR, Auth y Mass Assignment)', () => {
       );
     });
   });
+
+  describe('S4 - Validación estricta de teléfono en registro', () => {
+    it('POST /api/auth/register debe rechazar texto en el campo telefono con 400', async () => {
+      const res = await request(app.getHttpServer())
+        .post('/api/auth/register')
+        .send({
+          rut: `14${timestamp.slice(0, 5)}-4`,
+          nombre: 'Test',
+          ap_paterno: 'Telefono',
+          email: `badphone.${timestamp}@obrix.cl`,
+          password,
+          telefono: 'texto-invalido',
+          planId: 1,
+        })
+        .expect(400);
+
+      expect(res.body.message).toEqual(
+        expect.arrayContaining([
+          expect.stringContaining('teléfono'),
+        ]),
+      );
+    });
+  });
 });

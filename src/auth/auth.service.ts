@@ -36,7 +36,14 @@ export class AuthService {
   // REGISTRO
   async registro(
     registerDto: RegisterDto,
-  ): Promise<Result<Omit<Usuario, 'password'>>> {
+  ): Promise<
+    Result<
+      Omit<Usuario, 'password'> & {
+        suscripcionActiva: boolean;
+        requierePago: boolean;
+      }
+    >
+  > {
     const {
       rut,
       nombre,
@@ -57,7 +64,7 @@ export class AuthService {
         usuarioExistente.email === email
           ? 'El correo electrónico ya está registrado.'
           : 'El RUT ya se encuentra registrado.';
-      return Result.fallo<Omit<Usuario, 'password'>>(mensaje);
+      return Result.fallo(mensaje);
     }
 
     const hashedPassword = await bcrypt.hash(password, 10);
@@ -76,19 +83,31 @@ export class AuthService {
 
     await this.usuarioRepository.save(nuevoUsuario);
 
-    // Crear la suscripción con el plan elegido
+    // Crear la suscripción con el plan elegido (si tiene costo, queda pendiente hasta confirmar pago en Webpay)
+    let suscripcionActiva = true;
     try {
-      await this.suscripcionService.crear(nuevoUsuario.id, planId);
+      const suscripcion = await this.suscripcionService.crearParaRegistro(
+        nuevoUsuario.id,
+        planId,
+      );
+      suscripcionActiva = suscripcion.activa;
     } catch (error: any) {
       // Si el plan no existe, eliminamos el usuario recién creado y retornamos error
       await this.usuarioRepository.remove(nuevoUsuario);
-      return Result.fallo<Omit<Usuario, 'password'>>(
-        error.message ?? 'Error al asignar el plan.',
-      );
+      return Result.fallo(error.message ?? 'Error al asignar el plan.');
     }
 
     const { password: _, ...usuarioSinPassword } = nuevoUsuario;
-    return Result.ok(usuarioSinPassword, 'Usuario registrado exitosamente.');
+    return Result.ok(
+      {
+        ...usuarioSinPassword,
+        suscripcionActiva,
+        requierePago: !suscripcionActiva,
+      },
+      suscripcionActiva
+        ? 'Usuario registrado exitosamente.'
+        : 'Usuario registrado. Completa el pago en Webpay para activar tu suscripción.',
+    );
   }
 
   // LOGIN
@@ -100,6 +119,7 @@ export class AuthService {
       .createQueryBuilder('usuario')
       .addSelect('usuario.password')
       .leftJoinAndSelect('usuario.rol', 'rol')
+      .leftJoinAndSelect('usuario.suscripcion', 'suscripcion')
       .where('usuario.email = :email', { email })
       .getOne();
 
@@ -118,7 +138,7 @@ export class AuthService {
       return Result.fallo<AuthPayload>('Correo o contraseña incorrectos.');
     }
 
-    // 4. Generar JWT Token y retornar solo el payload esperado
+    // 4. Generar JWT Token y retornar el payload esperado
     const payload = {
       sub: usuario.id,
       uuid: usuario.uuid,
@@ -130,9 +150,17 @@ export class AuthService {
     };
 
     const token = this.jwtService.sign(payload);
+    const esLider = usuario.rol?.id === RolEnum.LIDER;
+    const suscripcionActiva = esLider
+      ? (usuario.suscripcion?.activa ?? false)
+      : true;
 
     return Result.ok<AuthPayload>(
-      { access_token: token },
+      {
+        access_token: token,
+        suscripcionActiva,
+        requierePago: esLider && !suscripcionActiva,
+      },
       'Inicio de sesión exitoso.',
     );
   }

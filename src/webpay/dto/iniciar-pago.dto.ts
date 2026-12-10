@@ -1,4 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { Transform } from 'class-transformer';
 import { IsInt, IsNotEmpty, IsOptional, IsUrl } from 'class-validator';
 
 export class IniciarPagoDto {
@@ -12,9 +13,17 @@ export class IniciarPagoDto {
 
   @ApiPropertyOptional({
     example: 'http://localhost:4200/pago/resultado',
-    description: 'URL de retorno del frontend a la que redirigir tras finalizar el pago (opcional)',
+    description:
+      'URL de retorno del frontend a la que redirigir tras finalizar el pago (opcional)',
   })
   @IsOptional()
-  @IsUrl({ require_tld: false })
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string' && value.trim() === '' ? undefined : value,
+  )
+  @IsUrl({
+    require_tld: false,
+    protocols: ['http', 'https'],
+    require_protocol: true,
+  })
   returnUrlFront?: string;
 }

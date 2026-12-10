@@ -41,6 +41,9 @@ export class UsuarioService {
             precio_base: usuario.suscripcion.plan.precio_base,
           }
         : undefined,
+      suscripcionActiva: usuario.suscripcion
+        ? usuario.suscripcion.activa
+        : undefined,
       activo: usuario.activo,
       creado_el: usuario.creado_el,
       actualizado_el: usuario.actualizado_el,

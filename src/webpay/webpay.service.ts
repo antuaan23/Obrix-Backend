@@ -86,7 +86,21 @@ export class WebpayService {
       'http://localhost:3000';
     const returnUrl = `${baseUrl.replace(/\/$/, '')}/api/webpay/retorno`;
 
-    // 5. Registrar el intento de pago en la base de datos
+    // 5. Cerrar intentos previos INICIADA del mismo usuario que quedaron abandonados
+    const pendientes = await this.pagoRepository.find({
+      where: {
+        usuario: { id: usuarioId },
+        estado: EstadoPagoWebpay.INICIADA,
+      },
+    });
+    if (pendientes.length > 0) {
+      for (const pendiente of pendientes) {
+        pendiente.estado = EstadoPagoWebpay.ANULADA;
+      }
+      await this.pagoRepository.save(pendientes);
+    }
+
+    // 6. Registrar el intento de pago en la base de datos
     const nuevoPago = this.pagoRepository.create({
       buyOrder,
       sessionId,
@@ -275,21 +289,165 @@ export class WebpayService {
   }
 
   /**
-   * Maneja el caso en que el usuario cancela en el formulario de Transbank (TBK_TOKEN).
+   * Maneja el caso en que el usuario cancela en el formulario de Transbank (TBK_TOKEN)
+   * o se produce timeout (TBK_ORDEN_COMPRA).
    */
-  async anularPago(tbkToken: string): Promise<Result<PagoWebpay | null>> {
-    const pago = await this.pagoRepository.findOne({
-      where: { tokenWs: tbkToken },
-      relations: { usuario: true, plan: true },
-    });
+  async anularPago(
+    tbkToken?: string,
+    buyOrder?: string,
+  ): Promise<Result<PagoWebpay | null>> {
+    let pago: PagoWebpay | null = null;
+
+    if (tbkToken) {
+      pago = await this.pagoRepository.findOne({
+        where: { tokenWs: tbkToken },
+        relations: { usuario: true, plan: true },
+      });
+    }
+
+    if (!pago && buyOrder) {
+      pago = await this.pagoRepository.findOne({
+        where: { buyOrder },
+        relations: { usuario: true, plan: true },
+      });
+    }
 
     if (pago) {
-      pago.estado = EstadoPagoWebpay.ANULADA;
-      await this.pagoRepository.save(pago);
+      if (pago.estado !== EstadoPagoWebpay.APROBADA) {
+        pago.estado = EstadoPagoWebpay.ANULADA;
+        await this.pagoRepository.save(pago);
+      }
       return Result.ok(pago, 'La transacción fue cancelada por el usuario.');
     }
 
     return Result.ok(null, 'Transacción cancelada.');
+  }
+
+  /**
+   * Consulta y reconcilia el estado real de un pago con Transbank
+   * (útil cuando el usuario vuelve atrás desde Webpay).
+   */
+  async verificarEstadoPago(
+    buyOrder: string,
+    usuarioId: number,
+  ): Promise<
+    Result<{
+      buyOrder: string;
+      estado: EstadoPagoWebpay;
+      monto: number;
+      planNombre?: string;
+      fecha: Date;
+    }>
+  > {
+    const pago = await this.pagoRepository.findOne({
+      where: { buyOrder },
+      relations: { usuario: true, plan: true },
+    });
+
+    if (!pago) {
+      return Result.fallo(
+        'No se encontró ningún pago con esa orden de compra.',
+      );
+    }
+
+    if (pago.usuario?.id !== usuarioId) {
+      return Result.fallo('No tienes permiso para consultar este pago.');
+    }
+
+    if (
+      pago.estado === EstadoPagoWebpay.INICIADA &&
+      pago.tokenWs &&
+      typeof this.transaccion.status === 'function'
+    ) {
+      try {
+        const statusRes = (await this.transaccion.status(pago.tokenWs)) as {
+          status?: string;
+          response_code?: number;
+        };
+        if (
+          statusRes?.status === 'AUTHORIZED' &&
+          Number(statusRes?.response_code) === 0
+        ) {
+          await this.confirmarPago(pago.tokenWs);
+          const actualizado = await this.pagoRepository.findOne({
+            where: { id: pago.id },
+            relations: { plan: true },
+          });
+          if (actualizado) {
+            return Result.ok(
+              {
+                buyOrder: actualizado.buyOrder,
+                estado: actualizado.estado,
+                monto: actualizado.monto,
+                planNombre: actualizado.plan?.nombre,
+                fecha: actualizado.actualizadoEl,
+              },
+              'Estado del pago verificado y confirmado.',
+            );
+          }
+        } else if (statusRes?.status === 'NULLIFIED') {
+          pago.estado = EstadoPagoWebpay.ANULADA;
+          await this.pagoRepository.save(pago);
+        } else if (
+          statusRes?.status === 'FAILED' ||
+          statusRes?.status === 'REVERSED'
+        ) {
+          pago.estado = EstadoPagoWebpay.RECHAZADA;
+          await this.pagoRepository.save(pago);
+        }
+      } catch (err: unknown) {
+        const mensaje = err instanceof Error ? err.message : String(err);
+        this.logger.warn(
+          `No se pudo consultar status en Transbank para ${buyOrder}: ${mensaje}`,
+        );
+      }
+    }
+
+    return Result.ok(
+      {
+        buyOrder: pago.buyOrder,
+        estado: pago.estado,
+        monto: pago.monto,
+        planNombre: pago.plan?.nombre,
+        fecha: pago.actualizadoEl,
+      },
+      'Estado del pago obtenido correctamente.',
+    );
+  }
+
+  /**
+   * Marca un pago INICIADA como ANULADA cuando el usuario retrocede desde Transbank.
+   */
+  async cancelarPagoPendiente(
+    buyOrder: string,
+    usuarioId: number,
+  ): Promise<Result<{ buyOrder: string; estado: EstadoPagoWebpay }>> {
+    const pago = await this.pagoRepository.findOne({
+      where: { buyOrder },
+      relations: { usuario: true },
+    });
+
+    if (!pago) {
+      return Result.fallo('No se encontró el registro de pago.');
+    }
+
+    if (pago.usuario?.id !== usuarioId) {
+      return Result.fallo('No tienes permiso para anular este pago.');
+    }
+
+    if (pago.estado === EstadoPagoWebpay.APROBADA) {
+      return Result.fallo('El pago ya fue aprobado y no puede anularse.');
+    }
+
+    if (pago.estado === EstadoPagoWebpay.INICIADA) {
+      pago.estado = EstadoPagoWebpay.ANULADA;
+      await this.pagoRepository.save(pago);
+    }
+
+    return Result.ok(
+      { buyOrder: pago.buyOrder, estado: pago.estado },
+      'Pago pendiente marcado como anulado.',
+    );
   }
 
   /**
